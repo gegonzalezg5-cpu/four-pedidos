@@ -268,6 +268,11 @@ function chileDateStr(d = new Date()) { return new Intl.DateTimeFormat("en-CA", 
 function chileTimeStr(d = new Date()) { return new Intl.DateTimeFormat("en-GB", { timeZone: CHILE_TZ, hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(d)); }
 function fmtDate(d) { return new Date(d).toLocaleDateString("es-CL", { day: "2-digit", month: "short", year: "numeric", timeZone: CHILE_TZ }); }
 function fmtCurrency(v) { return "$" + Number(v || 0).toLocaleString("es-CL"); }
+// Cada vendedor escribe el monto a su manera: 232.430, 232,430, 232 430 o
+// $232430. Todo eso es el mismo número. Guardamos solo los dígitos y
+// mostramos el campo con separador de miles chileno mientras escriben.
+function soloDigitos(v) { return String(v ?? "").replace(/\D/g, ""); }
+function fmtMiles(v) { const d = soloDigitos(v); return d ? Number(d).toLocaleString("es-CL") : ""; }
 function fmtDateTime(d) { const dd = chileDateStr(d); const [y, m, day] = dd.split("-"); return `${day}-${m}-${y} ${chileTimeStr(d)} hrs`; }
 function dLeft(dl) {
   const t = new Date(); t.setHours(0, 0, 0, 0);
@@ -1816,7 +1821,8 @@ function OrderDetailModal({ order: initialOrder, onClose, currentUser, onSaveFil
                 )}
                 <div>
                   <label style={S.label}>Valor ($)</label>
-                  <input style={{ ...S.input, marginTop: 5 }} type="number" min="0" value={editForm.valor} onChange={e => setEditForm({...editForm, valor: e.target.value})} />
+                  <input style={{ ...S.input, marginTop: 5 }} type="text" inputMode="numeric" autoComplete="off"
+                    value={fmtMiles(editForm.valor)} onChange={e => setEditForm({...editForm, valor: soloDigitos(e.target.value)})} />
                 </div>
                 <div>
                   <label style={S.label}>Tipo</label>
@@ -2042,7 +2048,11 @@ function NewOrderModal({ onClose, onAddFour, onAddSub, onEditRevision, onSaveDra
                 </Field>
                 <Field label="Cantidad de prendas *"><input style={S.input} type="number" min="1" value={form.cantidad} placeholder="Ej: 15" onChange={e => setForm({ ...form, cantidad: e.target.value })} /></Field>
                 {tipo === "four" && <Field label="Cantidad de estampados (con número)"><input style={S.input} type="number" min="0" value={form.cantidadEstampados} placeholder="Ej: 30" onChange={e => setForm({ ...form, cantidadEstampados: e.target.value })} /></Field>}
-                <Field label="Valor del pedido ($) *"><input style={S.input} type="number" min="0" value={form.valor} placeholder="Ej: 250000" onChange={e => setForm({ ...form, valor: e.target.value })} /></Field>
+                <Field label="Valor del pedido ($) *">
+                  <input style={S.input} type="text" inputMode="numeric" autoComplete="off"
+                    value={fmtMiles(form.valor)} placeholder="Ej: 250.000"
+                    onChange={e => setForm({ ...form, valor: soloDigitos(e.target.value) })} />
+                </Field>
 
                 {/* Fecha y hora: admin puede editar, vendedor ve solo lectura */}
                 <Field label={isAdmin ? "Fecha envío al diseñador *" : "Fecha envío (automática)"}>
