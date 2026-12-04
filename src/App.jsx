@@ -4144,10 +4144,26 @@ function aplicarFiltros(orders, { busca, vendedor, sinImprimir }) {
   });
 }
 
-function useFiltros(orders) {
+// Las cuentas usan el primer nombre ("Charles") y los pedidos a veces el
+// nombre completo ("Charles Molina"): calzamos por primer nombre.
+function nombreVendedorEnLista(orders, userName) {
+  if (!userName) return "";
+  const k = notifKey(userName);
+  const v = (orders || []).find(o => o.vendedor && notifKey(o.vendedor) === k);
+  return v ? v.vendedor : "";
+}
+
+function useFiltros(orders, vendedorInicial = "") {
   const [busca, setBusca] = useState("");
-  const [vendedor, setVendedor] = useState("");
+  const [vendedor, setVendedorRaw] = useState(vendedorInicial);
+  const [tocado, setTocado] = useState(false);
   const [sinImprimir, setSinImprimir] = useState(false);
+  // El filtro por defecto se aplica cuando llegan los datos, pero deja de
+  // imponerse apenas la persona toca el selector.
+  const setVendedor = v => { setTocado(true); setVendedorRaw(v); };
+  useEffect(() => {
+    if (!tocado && vendedorInicial && vendedor !== vendedorInicial) setVendedorRaw(vendedorInicial);
+  }, [vendedorInicial, tocado]);
   const vendedores = [...new Set(orders.map(o => o.vendedor).filter(Boolean))].sort();
   const visibles = aplicarFiltros(orders, { busca, vendedor, sinImprimir });
   return { visibles,
@@ -4440,9 +4456,10 @@ function RevisionView({ orders, isAdmin, onRestore, onMarkListo, onEdit, onDetai
 
 // ─── LISTO: PENDIENTE DE ENTREGA ─────────────────────────────────────────────
 function ListoPendienteView({ orders, onEntregado, onDetail, isAdmin, currentUserName }) {
-  // Cada vendedor ve solo los suyos; admins ven todo
-  const propios = isAdmin ? orders : orders.filter(o => notifKey(o.vendedor) === notifKey(currentUserName));
-  const f = useFiltros(propios);
+  // Todos pueden ver el tablero completo, pero a un vendedor le llega filtrado
+  // con lo suyo: puede cambiar el selector a "Todos los vendedores".
+  const miNombre = isAdmin ? "" : (nombreVendedorEnLista(orders, currentUserName) || "");
+  const f = useFiltros(orders, miNombre);
   const lista = [...f.visibles].sort((a, b) => new Date(b.listoAt) - new Date(a.listoAt));
 
   const acciones = o => (
@@ -4454,19 +4471,19 @@ function ListoPendienteView({ orders, onEntregado, onDetail, isAdmin, currentUse
   return (
     <div>
       <EncabezadoVista titulo="Pendiente de entrega" orders={lista} extra="por entregar"
-        bajada={isAdmin ? "Pedidos listos esperando que el cliente los retire." : "Tus pedidos listos para entregar."} />
+        bajada={isAdmin ? "Pedidos listos esperando que el cliente los retire." : "Filtrado con tus pedidos. Cambia el selector para ver los del resto."} />
       <BarraFiltros {...f.props} />
       <TablaPedidos orders={lista} agrupar={false} onDetail={onDetail} acciones={acciones}
         fechaEtiqueta="listoAt" mostrarPlazo={false} colFecha="Listo desde" colPlazo=""
-        vacio={f.props.busca ? "Sin resultados para esa búsqueda" : (isAdmin ? "No hay pedidos pendientes de entrega" : "No tienes pedidos pendientes de entrega")} />
+        vacio={f.props.busca ? "Sin resultados para esa búsqueda" : (f.props.vendedor ? `${f.props.vendedor} no tiene pedidos pendientes de entrega` : "No hay pedidos pendientes de entrega")} />
     </div>
   );
 }
 
 // ─── LISTO: ENTREGADO ─────────────────────────────────────────────────────────
 function ListoEntregadoView({ orders, onDetail, isAdmin, currentUserName, onDelete }) {
-  const propios = isAdmin ? orders : orders.filter(o => notifKey(o.vendedor) === notifKey(currentUserName));
-  const f = useFiltros(propios);
+  const miNombre = isAdmin ? "" : (nombreVendedorEnLista(orders, currentUserName) || "");
+  const f = useFiltros(orders, miNombre);
   const [tope, setTope] = useState(60);
   const ordenados = [...f.visibles].sort((a, b) => new Date(b.deliveredAt) - new Date(a.deliveredAt));
   const lista = ordenados.slice(0, tope);
@@ -4481,11 +4498,11 @@ function ListoEntregadoView({ orders, onDetail, isAdmin, currentUserName, onDele
   return (
     <div>
       <EncabezadoVista titulo="Entregado" orders={ordenados} extra="facturado"
-        bajada={isAdmin ? "Historial completo de pedidos entregados al cliente." : "Tus pedidos ya entregados."} />
+        bajada={isAdmin ? "Historial completo de pedidos entregados al cliente." : "Filtrado con tus pedidos. Cambia el selector para ver los del resto."} />
       <BarraFiltros {...f.props} />
       <TablaPedidos orders={lista} agrupar={false} onDetail={onDetail} acciones={acciones}
         fechaEtiqueta="deliveredAt" mostrarPlazo={false} colFecha="Entregado" colPlazo=""
-        vacio={f.props.busca ? "Sin resultados para esa búsqueda" : (isAdmin ? "No hay pedidos entregados aún" : "No tienes pedidos entregados")} />
+        vacio={f.props.busca ? "Sin resultados para esa búsqueda" : (f.props.vendedor ? `${f.props.vendedor} no tiene pedidos entregados` : "No hay pedidos entregados aún")} />
       {ordenados.length > lista.length && (
         <div style={{ textAlign: "center", marginTop: -6, marginBottom: 20 }}>
           <button onClick={() => setTope(t => t + 60)}
