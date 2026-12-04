@@ -383,6 +383,7 @@ function orderToRow(o) {
     type:                o.type,
     cliente:             o.cliente,
     vendedor:            o.vendedor,
+    borrador_de:         o.borradorDe || null,
     deporte:             o.deporte,
     cantidad:            o.cantidad,
     valor:               o.valor,
@@ -408,6 +409,7 @@ function orderToRow(o) {
     archivos_borrados:   o.archivosBorrados || false,
     created_at:          o.createdAt || new Date().toISOString(),
     status:              o.status || "active",
+    borradorDe:          o.borrador_de || null,
     files:               o.files || [],
     files_nota:          o.filesNota || [],
     edited_at:           o.editedAt || null,
@@ -432,9 +434,10 @@ async function loadDataFromSupabase() {
     const { data: rows, error } = await supabase.from("pedidos").select("*").order("created_at", { ascending: false });
     if (error) throw error;
     const orders = (rows || []).map(rowToOrder);
-    const result = { four: [], sub: [], delivered: [], revision: [], listo: [] };
+    const result = { four: [], sub: [], delivered: [], revision: [], listo: [], borradores: [] };
     for (const o of orders) {
-      if (o.status === "delivered") result.delivered.push(o);
+      if (o.status === "borrador") result.borradores.push(o);
+      else if (o.status === "delivered") result.delivered.push(o);
       else if (o.status === "listo") result.listo.push(o);
       else if (o.status === "revision") result.revision.push(o);
       else if (o.type === "four") result.four.push(o);
@@ -478,7 +481,7 @@ async function upsertOrders(orders) {
 // ─── STORAGE (LOCAL FALLBACK) ─────────────────────────────────────────────────
 function loadDataLocal() {
   try { const r = localStorage.getItem(STORAGE_KEY); if (r) return JSON.parse(r); } catch {}
-  return { four: [], sub: [], delivered: [], revision: [], listo: [] };
+  return { four: [], sub: [], delivered: [], revision: [], listo: [], borradores: [] };
 }
 function loadData() {
   return loadDataLocal();
@@ -1934,23 +1937,26 @@ const todayStr = chileDateStr();
 const nowStr   = chileTimeStr();
 const baseForm = { cliente: "", notaVenta: "", vendedor: SELLERS[0], deporte: SPORTS[0], cantidad: "", cantidadEstampados: "", valor: "", notas: "", files: [], filesNota: [], filesMaqueta: [], fechaEnvio: todayStr, horaEnvio: nowStr, express: false };
 
-function NewOrderModal({ onClose, onAddFour, onAddSub, onEditRevision, isAdmin, editOrder = null, currentUserName = "" }) {
-  const [tipo, setTipo]     = useState(editOrder?.type || null);
-  const [form, setForm]     = useState(editOrder ? {
-    cliente:    editOrder.cliente    || "",
-    notaVenta:  editOrder.notaVenta  || "",
-    vendedor:   editOrder.vendedor   || SELLERS[0],
-    deporte:    editOrder.deporte    || SPORTS[0],
-    cantidad:   editOrder.cantidad   || "",
-    cantidadEstampados: editOrder.cantidadEstampados || "",
-    valor:      editOrder.valor      || "",
-    notas:      editOrder.notas      || "",
-    files:      editOrder.files      || [],
-    filesNota:  editOrder.filesNota  || [],
-    filesMaqueta: editOrder.filesMaqueta || [],
-    fechaEnvio: editOrder.fechaEnvio || todayStr,
-    horaEnvio:  editOrder.horaEnvio  || nowStr,
-    express:    editOrder.express    || false,
+function NewOrderModal({ onClose, onAddFour, onAddSub, onEditRevision, onSaveDraft, isAdmin, editOrder = null, draftOrder = null, currentUserName = "" }) {
+  const partida = editOrder || draftOrder;
+  const esBorrador = !!draftOrder;
+  const [tipo, setTipo]     = useState(partida?.type || null);
+  const [guardandoBorrador, setGuardandoBorrador] = useState("");
+  const [form, setForm]     = useState(partida ? {
+    cliente:    partida.cliente    || "",
+    notaVenta:  partida.notaVenta  || "",
+    vendedor:   partida.vendedor   || SELLERS[0],
+    deporte:    partida.deporte    || SPORTS[0],
+    cantidad:   partida.cantidad   || "",
+    cantidadEstampados: partida.cantidadEstampados || "",
+    valor:      partida.valor      || "",
+    notas:      partida.notas      || "",
+    files:      partida.files      || [],
+    filesNota:  partida.filesNota  || [],
+    filesMaqueta: partida.filesMaqueta || [],
+    fechaEnvio: partida.fechaEnvio || todayStr,
+    horaEnvio:  partida.horaEnvio  || nowStr,
+    express:    partida.express    || false,
   } : { ...baseForm, vendedor: isAdmin ? baseForm.vendedor : vendedorDeCuenta(currentUserName), fechaEnvio: chileDateStr(), horaEnvio: chileTimeStr() });
   const [saving, setSaving] = useState(false);
   const isEdit = !!editOrder;
@@ -1958,7 +1964,7 @@ function NewOrderModal({ onClose, onAddFour, onAddSub, onEditRevision, isAdmin, 
   const [confirmClose, setConfirmClose] = useState(false);
   // ¿Hay datos escritos que se perderían al cerrar?
   const hayDatos = !!(form.cliente || form.notaVenta || form.cantidad || form.valor || form.notas || (form.files || []).length || (form.filesNota || []).length || (form.filesMaqueta || []).length);
-  const solicitarCierre = () => { if (hayDatos && !isEdit) setConfirmClose(true); else onClose(); };
+  const solicitarCierre = () => { if (hayDatos && !isEdit && !esBorrador) setConfirmClose(true); else onClose(); };
 
   const h = form.horaEnvio ? parseInt(form.horaEnvio.split(":")[0], 10) : 0;
   const fourPrev = tipo === "four" && form.fechaEnvio ? calcDeadlineFour(form.fechaEnvio, form.horaEnvio, form.express) : null;
@@ -1984,7 +1990,7 @@ function NewOrderModal({ onClose, onAddFour, onAddSub, onEditRevision, isAdmin, 
     if (isEdit) {
       onEditRevision(editOrder.id, { ...form, type: tipo, cantidad: +form.cantidad, valor: +form.valor });
     } else {
-      tipo === "four" ? onAddFour(form) : onAddSub(form);
+      tipo === "four" ? onAddFour(form, draftOrder?.id || null) : onAddSub(form, draftOrder?.id || null);
     }
     onClose();
   };
@@ -1993,7 +1999,7 @@ function NewOrderModal({ onClose, onAddFour, onAddSub, onEditRevision, isAdmin, 
     <div style={isMobile ? S.overlayMobile : S.overlay}>
       <div className={isMobile ? "fs-sheet" : ""} style={isMobile ? S.bigModalMobile : S.bigModal}>
         <div style={isMobile ? S.bigModalHeaderMobile : S.bigModalHeader}>
-          <span style={{ fontWeight: 900, fontSize: 14, color: "#111827", letterSpacing: "0.06em" }}>{isEdit ? "✏ EDITAR PEDIDO" : "NUEVO PEDIDO"}</span>
+          <span style={{ fontWeight: 900, fontSize: 14, color: "#111827", letterSpacing: "0.06em" }}>{isEdit ? "✏ EDITAR PEDIDO" : esBorrador ? "📝 BORRADOR" : "NUEVO PEDIDO"}</span>
           <button onClick={solicitarCierre} style={{ background: "none", border: "none", color: "#9CA3AF", fontSize: 18, cursor: "pointer" }}>✕</button>
         </div>
         <div style={isMobile ? S.bigModalBodyMobile : S.bigModalBody}>
@@ -2098,6 +2104,23 @@ function NewOrderModal({ onClose, onAddFour, onAddSub, onEditRevision, isAdmin, 
         </div>
         <div style={isMobile ? S.bigModalFooterMobile : S.bigModalFooter}>
           <button style={{ ...S.btnGhost, ...(isMobile ? { flex: 1, padding: "15px", fontSize: 14 } : {}) }} onClick={solicitarCierre}>Cancelar</button>
+          {!isEdit && onSaveDraft && (
+            <button
+              title="Guarda lo que llevas para seguir después. No entra a la lista de pedidos."
+              style={{ ...S.btnGhost, borderColor: "#C4A24C", color: "#8A6A12", background: "#FDF8E7",
+                       ...(isMobile ? { flex: 1, padding: "15px", fontSize: 13 } : {}) }}
+              onClick={() => {
+                if (!tipo) { setGuardandoBorrador("Elige primero el tipo de pedido."); return; }
+                onSaveDraft(form, tipo, draftOrder?.id || null);
+                setGuardandoBorrador("guardado");
+                setTimeout(() => onClose(), 700);
+              }}>
+              {guardandoBorrador === "guardado" ? "✓ Borrador guardado" : "Guardar borrador"}
+            </button>
+          )}
+          {guardandoBorrador && guardandoBorrador !== "guardado" && !isMobile && (
+            <span style={{ color: "#B45309", fontSize: 12, fontWeight: 600, marginRight: 12, alignSelf: "center" }}>{guardandoBorrador}</span>
+          )}
           {dateError && !isMobile && <span style={{ color: "#DC2626", fontSize: 12, fontWeight: 600, marginRight: 12, alignSelf: "center" }}>{dateError}</span>}
           <button style={{ ...(!canSubmit || saving ? S.btnDisabled : { ...S.btnPrimary, background: tipo === "sub" ? "#7C3AED" : "#111827" }), ...(isMobile ? { flex: 2, padding: "15px", fontSize: 14 } : {}) }}
             onClick={submit} disabled={!canSubmit || saving}>
@@ -2224,13 +2247,14 @@ function LoginScreen({ onLogin }) {
 // ─── APP ──────────────────────────────────────────────────────────────────────
 export default function App() {
   const [user, setUser]               = useState(null);
-  const [data, setData]               = useState({ four: [], sub: [], delivered: [], revision: [], listo: [] });
+  const [data, setData]               = useState({ four: [], sub: [], delivered: [], revision: [], listo: [], borradores: [] });
   const [view, setView]               = useState("dashboard");
   const [loading, setLoading]         = useState(true);
   const [showNew, setShowNew]         = useState(false);
   const [editOrder, setEditOrder]     = useState(null);
   const [detailOrder, setDetailOrder] = useState(null);
   const [confirm, setConfirm]         = useState(null);
+  const [draftOrder, setDraftOrder]   = useState(null);
   const isMobile                      = useIsMobile();
   const [mobileMenu, setMobileMenu]   = useState(false);
   const [fotoModal, setFotoModal]     = useState(null); // pedido recién marcado listo
@@ -2438,22 +2462,66 @@ export default function App() {
     }
   }, []);
   const isAdmin = user?.role === "admin";
+  // Un borrador es privado de quien lo escribió, incluso para los administradores.
+  const misBorradores = (data.borradores || []).filter(o => o.borradorDe === user?.name);
 
-  const addFour = f => {
+  const addFour = (f, idBorrador = null) => {
     const dl = calcDeadlineFour(f.fechaEnvio, f.horaEnvio, f.express);
     const maxOrder = data.four.reduce((m, o) => Math.max(m, o.sortOrder || 0), 0);
-    const newOrder = { id: Date.now() + "", type: "four", ...f, cantidad: +f.cantidad, valor: +f.valor, deadline: dl.toISOString(), createdAt: new Date().toISOString(), status: "active", sortOrder: maxOrder + 1 };
+    const newOrder = { id: idBorrador || Date.now() + "", type: "four", ...f, cantidad: +f.cantidad, valor: +f.valor, deadline: dl.toISOString(), createdAt: new Date().toISOString(), status: "active", borradorDe: null, sortOrder: maxOrder + 1 };
     newOrder.actividad = addActividad(newOrder, f.vendedor || user.name, "Ingresó el pedido");
-    const newData = { ...data, four: [...data.four, newOrder] };
+    const newData = { ...data, four: [...data.four, newOrder],
+      borradores: (data.borradores || []).filter(o => o.id !== idBorrador) };
     persist(newData, [newOrder]);
   };
-  const addSub = f => {
+  const addSub = (f, idBorrador = null) => {
     const dd = calcDeadlineSubDiseno(f.fechaEnvio, f.horaEnvio);
     const maxOrder = data.sub.reduce((m, o) => Math.max(m, o.sortOrder || 0), 0);
-    const newOrder = { id: Date.now() + "", type: "sub", ...f, cantidad: +f.cantidad, valor: +f.valor, deadlineDiseno: dd.toISOString(), deadlineProduccion: null, approvedAt: null, stage: "diseno", createdAt: new Date().toISOString(), status: "active", sortOrder: maxOrder + 1 };
+    const newOrder = { id: idBorrador || Date.now() + "", type: "sub", ...f, cantidad: +f.cantidad, valor: +f.valor, deadlineDiseno: dd.toISOString(), deadlineProduccion: null, approvedAt: null, stage: "diseno", createdAt: new Date().toISOString(), status: "active", borradorDe: null, sortOrder: maxOrder + 1 };
     newOrder.actividad = addActividad(newOrder, f.vendedor || user.name, "Ingresó el pedido");
-    const newData = { ...data, sub: [...data.sub, newOrder] };
+    const newData = { ...data, sub: [...data.sub, newOrder],
+      borradores: (data.borradores || []).filter(o => o.id !== idBorrador) };
     persist(newData, [newOrder]);
+  };
+
+  // ── BORRADORES ──
+  // Un borrador es una fila normal con status "borrador". No lleva plazos ni
+  // valida campos: sirve para no perder el avance cuando el cliente aún debe
+  // mandar un logo o confirmar tallas.
+  const guardarBorrador = (f, tipo, idExistente = null) => {
+    const ahora = new Date().toISOString();
+    const previo = (data.borradores || []).find(o => o.id === idExistente);
+    const borrador = {
+      ...(previo || {}),
+      ...f,
+      id: idExistente || "b" + Date.now(),
+      type: tipo || f.type || "four",
+      cantidad: f.cantidad === "" || f.cantidad == null ? 0 : +f.cantidad,
+      valor:    f.valor    === "" || f.valor    == null ? 0 : +f.valor,
+      cliente:  f.cliente || "",
+      status: "borrador",
+      borradorDe: user.name,
+      stage: (tipo || f.type) === "sub" ? "diseno" : null,
+      deadline: null, deadlineDiseno: null, deadlineProduccion: null,
+      createdAt: previo?.createdAt || ahora,
+      editedAt: ahora,
+      sortOrder: 0,
+    };
+    const resto = (data.borradores || []).filter(o => o.id !== borrador.id);
+    persist({ ...data, borradores: [borrador, ...resto] }, [borrador]);
+    return borrador;
+  };
+
+  const eliminarBorrador = async (id) => {
+    const b = (data.borradores || []).find(o => o.id === id);
+    if (b) {
+      const archivos = [...(b.files || []), ...(b.filesNota || []), ...(b.filesMaqueta || [])]
+        .map(f => f.path).filter(Boolean);
+      if (archivos.length) { try { await supabase.storage.from("archivos").remove(archivos); } catch (e) { console.warn(e); } }
+    }
+    try { await supabase.from("pedidos").delete().eq("id", id); } catch (e) { console.warn(e); }
+    setData(d => ({ ...d, borradores: (d.borradores || []).filter(o => o.id !== id) }));
+    setConfirm(null);
   };
   const approveSubDesign = id => {
     const now = new Date().toISOString();
@@ -2696,6 +2764,7 @@ export default function App() {
                     { id: "four",  label: "Pedidos Four",      count: data.four.length },
                     { id: "sub",   label: "Sublimados",        count: data.sub.length },
                     { id: "atrasados", label: "🔥 Pedidos Atrasados", count: atrasadosCount },
+                    { id: "borradores", label: "📝 Mis Borradores", count: misBorradores.length },
                   ].map(item => (
                     <button key={item.id} onClick={() => { setView(item.id); setPedidosOpen(false); }}
                       style={{ display: "flex", justifyContent: "space-between", alignItems: "center", width: "100%", padding: "9px 12px", background: view === item.id ? "#374151" : "transparent", border: "none", borderRadius: 7, cursor: "pointer", fontFamily: "Montserrat, sans-serif", fontSize: 11, fontWeight: 700, color: view === item.id ? "#F9FAFB" : "#9CA3AF", letterSpacing: "0.04em", textAlign: "left" }}>
@@ -2899,7 +2968,7 @@ export default function App() {
                 ) : results.slice(0, 20).map(o => {
                   const sl = statusLabel(o);
                   return (
-                    <div key={o.id} onClick={() => { setDetailOrder(o); setSearch(""); }}
+                    <div key={o.id} onClick={() => setDetailOrder(o)}
                       style={{ display: "flex", alignItems: "center", gap: 12, padding: "14px 18px", borderBottom: "1px solid #F3F4F6", cursor: "pointer" }}
                       onMouseEnter={e => e.currentTarget.style.background = "#FAFAFA"}
                       onMouseLeave={e => e.currentTarget.style.background = "#fff"}>
@@ -2974,18 +3043,23 @@ export default function App() {
         {view === "revision"        && <RevisionView orders={data.revision || []} isAdmin={isAdmin} onRestore={restoreFromRevision} onMarkListo={id => setConfirm({ type: "rev", id, action: "deliver" })} onEdit={o => setEditOrder(o)} onDetail={o => setDetailOrder(o)} canEditOrders={user?.name?.toLowerCase().includes("genaro") || user?.email?.toLowerCase().includes("genaro")} />}
         {view === "listo_pendiente" && <ListoPendienteView orders={data.listo || []} onEntregado={id => setConfirm({ type: "listo", id, action: "despachar" })} onDetail={o => setDetailOrder(o)} isAdmin={isAdmin} currentUserName={user?.name || ""} />}
         {view === "listo_entregado" && <ListoEntregadoView orders={data.delivered || []} onDetail={o => setDetailOrder(o)} isAdmin={isAdmin} currentUserName={user?.name || ""} onDelete={id => setConfirm({ type: "any", id, action: "delete" })} />}
+        {view === "borradores"      && <BorradoresView borradores={misBorradores}
+          onRetomar={o => { setDraftOrder(o); setShowNew(true); }}
+          onEliminar={o => setConfirm({ type: "borrador", id: o.id, action: "borrarBorrador", nombre: o.cliente || "este borrador" })} />}
         {view === "usuarios"        && isAdmin && <UsuariosView currentUser={user} />}
       </main>
 
       <button style={{ ...S.fab, ...(isMobile ? { bottom: "calc(86px + env(safe-area-inset-bottom))", right: 18, width: 54, height: 54, fontSize: 27 } : {}) }} onClick={() => setShowNew(true)}>＋</button>
       {(showNew || (editOrder && (user?.name?.toLowerCase().includes("genaro") || user?.email?.toLowerCase().includes("genaro")))) && (
         <NewOrderModal
-          onClose={() => { setShowNew(false); setEditOrder(null); }}
+          onClose={() => { setShowNew(false); setEditOrder(null); setDraftOrder(null); }}
           onAddFour={addFour}
           onAddSub={addSub}
           onEditRevision={editRevisionOrder}
+          onSaveDraft={guardarBorrador}
           isAdmin={isAdmin}
           editOrder={editOrder}
+          draftOrder={draftOrder}
           currentUserName={user?.name || ""}
         />
       )}
@@ -2993,6 +3067,14 @@ export default function App() {
       {confirm && (
         <div style={S.overlay}>
           <div style={S.confirmModal}>
+            {confirm.action === "borrarBorrador" && <>
+              <div style={S.confirmTitle}>¿Eliminar borrador?</div>
+              <div style={S.confirmText}>Se borra <strong>{confirm.nombre}</strong> junto con los archivos que hayas subido. No se puede deshacer.</div>
+              <div style={S.confirmBtns}>
+                <button style={S.btnGhost} onClick={() => setConfirm(null)}>Cancelar</button>
+                <button style={{ ...S.btnPrimary, background: "#DC2626" }} onClick={() => eliminarBorrador(confirm.id)}>Eliminar</button>
+              </div>
+            </>}
             {confirm.action === "approve" && <>
               <div style={S.confirmTitle}>¿Aprobar diseño?</div>
               <div style={S.confirmText}>El pedido pasa a <strong>Producción</strong> con 20 días hábiles desde hoy.</div>
@@ -3114,7 +3196,7 @@ export default function App() {
       {/* ── Navegación inferior (móvil) ── */}
       {isMobile && (
         <BottomNav view={view} setView={setView} isAdmin={isAdmin}
-          counts={{ pendientes: allPending.length, revision: revisionCount, listo: (data.listo || []).length, atrasados: atrasadosCount }} />
+          counts={{ pendientes: allPending.length, revision: revisionCount, listo: (data.listo || []).length, atrasados: atrasadosCount, borradores: misBorradores.length }} />
       )}
       {isMobile && mobileMenu && (
         <MobileMenu user={user} isAdmin={isAdmin} view={view} setView={setView}
@@ -3211,6 +3293,8 @@ function BottomNav({ view, setView, counts, isAdmin }) {
     { id: "revision",        icon: "⚠️", label: "Revisión", match: v => v === "revision", badge: counts.revision },
     { id: "listo_pendiente", icon: "✅", label: "Listos",   match: v => ["listo_pendiente","listo_entregado"].includes(v), badge: counts.listo },
   ];
+  // La pestaña de borradores solo ocupa espacio cuando hay alguno.
+  if (counts.borradores > 0) items.push({ id: "borradores", icon: "📝", label: "Borradores", match: v => v === "borradores", badge: counts.borradores });
   return (
     <nav style={{
       position: "fixed", bottom: 0, left: 0, right: 0, zIndex: 95,
@@ -4151,6 +4235,71 @@ function TodosView({ orders, isAdmin, onDeliver, onApprove, onRevision, onDetail
       <SeccionTabla titulo="Sublimados" cantidad={sub.length} color="#6D3BD4">
         <TablaPedidos orders={sub} onDetail={onDetail} acciones={accionesDe} accionRapida={rapida} vacio="Sin sublimados activos" />
       </SeccionTabla>
+    </div>
+  );
+}
+
+// ─── BORRADORES VIEW ──────────────────────────────────────────────────────────
+// Cada quien ve solo los suyos: un borrador es trabajo a medias, no información
+// del equipo.
+function BorradoresView({ borradores, onRetomar, onEliminar }) {
+  const lista = [...(borradores || [])].sort((a, b) => new Date(b.editedAt || b.createdAt) - new Date(a.editedAt || a.createdAt));
+  const falta = o => {
+    const f = [];
+    if (!o.cliente) f.push("cliente");
+    if (!o.notaVenta) f.push("nota de venta");
+    if (!o.cantidad) f.push("prendas");
+    if (!o.valor) f.push("monto");
+    return f;
+  };
+  return (
+    <div>
+      <EncabezadoVista titulo="Mis borradores" bajada="Pedidos a medio llenar. Solo los ves tú, y no entran a la lista hasta que los ingreses." orders={lista} />
+      {lista.length === 0 ? (
+        <div style={{ background: "#fff", border: "1px solid #E4E7EC", borderRadius: 14, padding: "54px 20px", textAlign: "center" }}>
+          <div style={{ fontSize: 34, marginBottom: 12, opacity: .45 }}>📝</div>
+          <div style={{ fontSize: 15, fontWeight: 700, color: "#5B6270", marginBottom: 6 }}>No tienes borradores</div>
+          <div style={{ fontSize: 13.5, color: "#949BA8", maxWidth: 420, margin: "0 auto", lineHeight: 1.6 }}>
+            Cuando estés ingresando un pedido y falte algo del cliente, usa “Guardar borrador”. Queda aquí con sus archivos hasta que lo completes.
+          </div>
+        </div>
+      ) : (
+        <div style={{ display: "grid", gap: 11 }}>
+          {lista.map(o => {
+            const f = falta(o);
+            const nArch = (o.files || []).length + (o.filesNota || []).length + (o.filesMaqueta || []).length;
+            return (
+              <div key={o.id} style={{ background: "#fff", border: "1px solid #E4E7EC", borderLeft: "4px solid #C4A24C", borderRadius: 12, padding: "15px 17px", display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap" }}>
+                <div style={{ flex: "1 1 260px", minWidth: 0 }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 9, flexWrap: "wrap" }}>
+                    <span style={{ fontWeight: 800, fontSize: 15, color: o.cliente ? "#141619" : "#C6CBD3" }}>
+                      {o.cliente || "Sin cliente todavía"}
+                    </span>
+                    <span style={{ fontSize: 10.5, fontWeight: 800, padding: "2px 7px", borderRadius: 5, background: o.type === "sub" ? "#F3EDFD" : "#EFF4FF", color: o.type === "sub" ? "#6D3BD4" : "#2B5CE6" }}>
+                      {o.type === "sub" ? "Sublimado" : "Four"}
+                    </span>
+                    {nArch > 0 && <span style={{ fontSize: 11.5, color: "#5B6270", fontWeight: 700 }}>📎 {nArch}</span>}
+                  </div>
+                  <div style={{ fontSize: 12.5, color: "#949BA8", marginTop: 4 }}>
+                    Guardado {fmtDate(o.editedAt || o.createdAt)}
+                    {f.length > 0 && <> · <span style={{ color: "#B45309", fontWeight: 700 }}>falta {f.join(", ")}</span></>}
+                  </div>
+                </div>
+                <div style={{ display: "flex", gap: 8 }}>
+                  <button onClick={() => onRetomar(o)}
+                    style={{ border: "1.5px solid #141619", background: "#141619", color: "#fff", borderRadius: 9, padding: "9px 15px", fontFamily: "inherit", fontSize: 13, fontWeight: 700, cursor: "pointer" }}>
+                    Retomar
+                  </button>
+                  <button onClick={() => onEliminar(o)}
+                    style={{ border: "1.5px solid #E4B4AB", background: "#FDECEA", color: "#C2410C", borderRadius: 9, padding: "9px 13px", fontFamily: "inherit", fontSize: 13, fontWeight: 700, cursor: "pointer" }}>
+                    Eliminar
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }
