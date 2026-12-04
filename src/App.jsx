@@ -362,6 +362,7 @@ function rowToOrder(row) {
     archivosBorrados:  row.archivos_borrados || false,
     createdAt:         row.created_at,
     status:            row.status,
+    borradorDe:        row.borrador_de || null,
     files:             row.files || [],
     filesNota:         row.files_nota || [],
     editedAt:          row.edited_at,
@@ -414,7 +415,6 @@ function orderToRow(o) {
     archivos_borrados:   o.archivosBorrados || false,
     created_at:          o.createdAt || new Date().toISOString(),
     status:              o.status || "active",
-    borradorDe:          o.borrador_de || null,
     files:               o.files || [],
     files_nota:          o.filesNota || [],
     edited_at:           o.editedAt || null,
@@ -476,10 +476,10 @@ async function upsertOrders(orders) {
     const rows = orders.map(orderToRow);
     const { error } = await supabase.from("pedidos").upsert(rows, { onConflict: "id" });
     if (error) throw error;
-    return true;
+    return { ok: true };
   } catch (e) {
     console.warn("Supabase upsert many failed:", e);
-    return false;
+    return { ok: false, motivo: e?.message || String(e) };
   }
 }
 
@@ -2265,6 +2265,7 @@ export default function App() {
   const [detailOrder, setDetailOrder] = useState(null);
   const [confirm, setConfirm]         = useState(null);
   const [draftOrder, setDraftOrder]   = useState(null);
+  const [saveError, setSaveError]     = useState(null);
   const isMobile                      = useIsMobile();
   const [mobileMenu, setMobileMenu]   = useState(false);
   const [fotoModal, setFotoModal]     = useState(null); // pedido recién marcado listo
@@ -2465,10 +2466,12 @@ export default function App() {
 
   const persist = useCallback(async (nd, changedOrders = []) => {
     setData(nd);
-    saveData(nd); // local backup
-    // Upsert changed orders to Supabase
+    saveData(nd); // respaldo local
     if (changedOrders.length > 0) {
-      await upsertOrders(changedOrders);
+      const r = await upsertOrders(changedOrders);
+      // Si la base rechaza la escritura hay que decirlo: antes el pedido se
+      // veía en pantalla y desaparecía al recargar, sin ningún aviso.
+      setSaveError(r.ok ? null : { motivo: r.motivo, cuando: new Date() });
     }
   }, []);
   const isAdmin = user?.role === "admin";
@@ -2749,6 +2752,22 @@ export default function App() {
     <AppContext.Provider value={{ userName: user.name, esAdmin: isAdmin, onToggleImpreso: toggleImpreso }}>
     <div style={S.app}>
       <GlobalStyles />
+      {saveError && (
+        <div role="alert" style={{ position: "fixed", top: 0, left: 0, right: 0, zIndex: 99999,
+          background: "#B3261E", color: "#fff", padding: "13px 18px", fontFamily: "Montserrat, sans-serif",
+          display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap", boxShadow: "0 2px 14px rgba(0,0,0,.3)" }}>
+          <strong style={{ fontSize: 14.5, fontWeight: 800 }}>⚠ No se pudo guardar en la base</strong>
+          <span style={{ fontSize: 13.5, opacity: .95, flex: "1 1 280px", minWidth: 0 }}>
+            El último cambio quedó solo en esta pantalla y se perderá al recargar. Anota los datos
+            y avisa al administrador antes de seguir. Detalle: {saveError.motivo}
+          </span>
+          <button onClick={() => setSaveError(null)}
+            style={{ background: "rgba(255,255,255,.18)", border: "1px solid rgba(255,255,255,.45)", color: "#fff",
+                     borderRadius: 8, padding: "7px 13px", fontFamily: "inherit", fontSize: 12.5, fontWeight: 700, cursor: "pointer" }}>
+            Entendido
+          </button>
+        </div>
+      )}
       <header style={S.header}>
         <div style={{ ...S.headerInner, ...(isMobile ? { padding: "0 16px", height: 60, gap: 10 } : {}) }}>
           {/* Logo */}
