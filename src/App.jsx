@@ -2509,6 +2509,11 @@ export default function App() {
       cantidad: f.cantidad === "" || f.cantidad == null ? 0 : +f.cantidad,
       valor:    f.valor    === "" || f.valor    == null ? 0 : +f.valor,
       cliente:  f.cliente || "",
+      // La tabla exige vendedor y deporte: un borrador a medio llenar podría
+      // no traerlos todavía, así que van con un valor por defecto.
+      vendedor: f.vendedor || user.name || "",
+      deporte:  f.deporte  || SPORTS[0],
+      notaVenta: f.notaVenta || "",
       status: "borrador",
       borradorDe: user.name,
       stage: (tipo || f.type) === "sub" ? "diseno" : null,
